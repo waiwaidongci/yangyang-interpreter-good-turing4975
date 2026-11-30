@@ -8,7 +8,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from src.enums import Role, Verdict
 from src.security import current_user, require
-from src.services import exports, reviews
+from src.services import exports, reviews, slips
 
 
 class ReviewInput(BaseModel):
@@ -51,4 +51,5 @@ def handoff_plan(
     capacity: Annotated[int, Query(ge=0, le=500)],
     _user=Depends(current_user),
 ):
-    return exports.allocation(run_id, capacity)
+    # A preview never books a slip, but it still refuses a table the latest rename overtook.
+    return slips.preview(run_id, capacity)

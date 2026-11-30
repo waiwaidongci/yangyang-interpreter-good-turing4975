@@ -10,6 +10,8 @@ WORKFLOW = '调度员按语种和站点统计实际口译请求。按历史原�
 DOWNSTREAM = '发布按语种和站点的平滑频数编码、未见组合的总概率质量及带容量限制的临时候补队列。'
 RESOURCE = 'interpreter-dispatch-cases'
 SAMPLE_FILE = 'interpreter-roster-w18.json'
+RENAME_RESOURCE = 'language-renames'
+SLIP_RESOURCE = 'handoff-slips'
 MIN_ROWS = 35
 
 

@@ -2,7 +2,7 @@ import json
 import logging
 
 from src.database import pool
-from src.domain import algorithm, decision
+from src.domain import algorithm, decision, ledger
 from src.domain.contract import Parameters
 from src.models import audit, datasets, runs
 
@@ -20,7 +20,8 @@ def process_one():
     failure = None
     try:
         parameters = Parameters.model_validate(job["parameters"])
-        result = algorithm.evaluate(dataset["rows"], parameters)
+        rows = ledger.canonicalize(dataset["rows"], job["renames"] or [])
+        result = algorithm.evaluate(rows, parameters)
         records = result["records"]
         if not records or any(set(record) != set(records[0]) for record in records):
             raise ValueError("Calculation returned inconsistent output rows.")
@@ -30,6 +31,7 @@ def process_one():
             "metrics": result["metrics"],
             "diagnostics": result["diagnostics"],
             "handoff": decision.handoff(result),
+            "renames": job["renames"] or [],
             "artifact": {"columns": list(records[0]), "records": records},
         }
         json.dumps(report, allow_nan=False)

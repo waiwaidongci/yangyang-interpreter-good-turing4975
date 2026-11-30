@@ -3,15 +3,15 @@ from uuid import uuid4
 from psycopg.types.json import Jsonb
 
 
-SUMMARY = "id, dataset_id, parameters, state, attempts, created_at, finished_at, failure"
+SUMMARY = "id, dataset_id, parameters, state, attempts, created_at, finished_at, failure, ledger_seq"
 
 
-def enqueue(conn, data, actor, key):
+def enqueue(conn, data, actor, key, seq, renames):
     params = Jsonb(data.parameters.model_dump())
     created = conn.execute(
-        f"""INSERT INTO runs(id,dataset_id,parameters,created_by,request_key)
-        VALUES (%s,%s,%s,%s,%s) ON CONFLICT(created_by,request_key) DO NOTHING RETURNING {SUMMARY}""",
-        (uuid4(), data.dataset_id, params, actor, key),
+        f"""INSERT INTO runs(id,dataset_id,parameters,created_by,request_key,ledger_seq,renames)
+        VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT(created_by,request_key) DO NOTHING RETURNING {SUMMARY}""",
+        (uuid4(), data.dataset_id, params, actor, key, seq, Jsonb(renames)),
     ).fetchone()
     if created:
         return created, True

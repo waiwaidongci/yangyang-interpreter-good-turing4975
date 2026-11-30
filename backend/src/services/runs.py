@@ -1,18 +1,25 @@
 from src.cache import wake_worker
 from src.database import pool
 from src.errors import Problem
-from src.models import audit, datasets, runs
+from src.models import audit, datasets, renames, runs
 
 
 def submit(data, actor_id, key):
     with pool.connection() as conn:
+        # A run reads the rename ledger once, when it is entered; later backfills never
+        # rewrite the table it published, they only stop it from issuing new claims.
+        renames.lock(conn)
+        seq = renames.next_seq(conn)
+        film = renames.film(conn, seq)
         if datasets.retrieve(conn, data.dataset_id) is None:
             raise Problem(404, "dataset_missing", "Observation batch was not found.")
-        run, created = runs.enqueue(conn, data, actor_id, key)
+        run, created = runs.enqueue(conn, data, actor_id, key, seq, film)
         if run["dataset_id"] != data.dataset_id or run["parameters"] != data.parameters.model_dump():
             raise Problem(409, "request_key_conflict", "Use a different idempotency key for this run.")
         if created:
-            audit.record(conn, actor_id, "run.queued", run["id"], {"dataset_id": str(data.dataset_id)})
+            audit.record(conn, actor_id, "run.queued", run["id"], {
+                "dataset_id": str(data.dataset_id), "ledger_seq": seq, "renames": len(film),
+            })
     if created:
         wake_worker()
     return run

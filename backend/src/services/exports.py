@@ -2,7 +2,6 @@ import csv
 import io
 
 from src.database import pool
-from src.domain import handoff
 from src.domain.contract import RESOURCE
 from src.enums import Verdict
 from src.errors import Problem
@@ -22,6 +21,8 @@ def publication(run_id):
         "resource": RESOURCE,
         "dataset_id": run["dataset_id"],
         "dataset_sha256": run["report"]["dataset_sha256"],
+        "ledger_seq": run["ledger_seq"],
+        "renames": run["report"].get("renames", []),
         "handoff": run["report"]["handoff"],
         "artifact": run["report"]["artifact"],
         "review": review,
@@ -41,15 +42,3 @@ def render_csv(release):
         }
         writer.writerow(safe)
     return buffer.getvalue()
-
-
-def allocation(run_id, capacity):
-    released = publication(run_id)
-    plan = handoff.plan(released["artifact"]["records"], capacity)
-    return {
-        **plan,
-        "capacity": capacity,
-        "release_id": released["release_id"],
-        "dataset_sha256": released["dataset_sha256"],
-        "action": released["handoff"]["action"],
-    }

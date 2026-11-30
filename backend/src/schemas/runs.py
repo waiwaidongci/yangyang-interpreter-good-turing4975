@@ -23,6 +23,7 @@ class RunItem(BaseModel):
     created_at: datetime
     finished_at: datetime | None
     failure: str | None
+    ledger_seq: int
 
 
 class RunDetail(RunItem):

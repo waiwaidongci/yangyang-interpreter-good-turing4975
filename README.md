@@ -18,9 +18,9 @@ curl --fail http://127.0.0.1:18290/api/workflow
 
 | 用户 | 角色权限 |
 |---|---|
-| analyst | 导入观测、提交计算、浏览并下载已发布产物 |
-| reviewer | 审核门槛、记录最终结论、读取审计、下载已发布产物 |
-| reader | 查看观测、运行摘要和已发布产物 |
+| analyst | 导入观测、登记语种更名、提交计算、领取联络单、浏览并下载已发布产物 |
+| reviewer | 审核门槛、记录最终结论、确认更名后的联络单去向、读取审计、下载已发布产物 |
+| reader | 查看观测、更名记录、联络单、运行摘要和已发布产物 |
 
 ## 按班次交接
 
@@ -31,6 +31,7 @@ curl --fail http://127.0.0.1:18290/api/workflow
 5. 审核员检查 Good–Turing 平滑频数编码 指标 `unseen_share_error`。门槛为 ≤ 0.12，低质量输出只能拒绝。
 6. 审核员向 `PUT /api/runs/{id}/review` 写入 `approve` 或 `reject` 及说明。
 7. 下游从 `GET /api/runs/{id}/release` 取带输入 SHA-256 的发布清单，并从同前缀的 `release.csv` 获取观测级或特征级交付。
+8. 晚到的语种更名通过 `POST /api/language-renames` 补录，见下节。补录后旧表停止领单。
 
 登录请求样例
 
@@ -42,10 +43,20 @@ curl --fail http://127.0.0.1:18290/api/auth/login \
 
 后续请求需提供 `Authorization: Bearer <access_token>`。读接口使用 `limit`、`offset` 分页。数据名称在同一工程内唯一，重复上传相同内容返回同一批次 ID。
 
+## 晚到语种更名
+
+两个接待站会晚到语种更名记录。`POST /api/language-renames` 写入 `office`、`old_language`、`new_language` 与 `effective_week`（1–52）。同一站、同一旧写法只登记一次；重复提交同一内容返回原记录，改投别的正名返回 `409 rename_conflict`。
+
+- **归正范围**：从 `effective_week` 当周起，同站以旧写法登记的观测归入正名；早于生效周的观测保留旧写法，留出边界因此仍能看到更名前的历史。别的站点的同名词不受影响。
+- **重算**：重算把归正后的观测送入原有的 Good–Turing 平滑与留出未见率计算，`smoothed_probability`、`frequency_band` 与 `unseen_share_error` 随并名变化。每次运行在入账时一次性读取当时的更名表（`rename_seq` 与报告中的 `renames`），之后补录不会改动已发布的数值。
+- **入账先后**：更名、重算入队与领单共用一条递增账本，并在账本锁下写入。并发时以先写入账本者为准：先入账的领单按其当时的更名表出单，后补录的更名只影响之后入账的重算与领单；先补录的更名会被之后的重算携带。
+- **旧表停止领单**：补录后旧表的 `GET` 预览与新的领单都返回 `409 superseded_by_backfill`。只能用已入账到最新更名、且按原门槛 `unseen_share_error ≤ 0.12` 获批的最新重算换发。
+- **已领联络单**：用 `GET /api/handoff-slips/{id}` 按原单号回读，分数固定为出单当时的值，不随补录改变。`POST /api/handoff-slips/{office}/{language}/close` 由审核员在站里确认后写入去向说明。
+- **两张在办旧单并成同站同语种**：若一张在办的旧单因更名归入另一张在办旧单的组合，该组合进入 `held_combinations`，等到站里确认两单去向后才恢复发单；其他组合照新版照常发。确认后该组合的旧单关闭，后续领单不再搁置。
+
 ## 容量约束交接
 
-审批通过后，`GET /api/runs/{id}/release/interpreter-label-checks?capacity=5` 生成本班次计划。
-容量接受 0–500 的整数。容量为 0 时交接项为空，同时保留本批的需求摘要。下游可用返回的输入 SHA-256 定位源批次。
+审批通过且未被更名超越后，`POST /api/runs/{id}/release/interpreter-label-checks` 以 JSON `{"capacity": 5}` 领取本班次联络单；`GET` 同路径只预览、不占用单号。容量接受 0–500 的整数。容量为 0 时交接项为空，同时保留本批的需求摘要。下游可用返回的输入 SHA-256 定位源批次。
 
 调度员核对每个站点的冷门语种。capacity 的单位是本周可完成的口译备班联络次数。一个名额对应一组站点和语种，先安排最近几周已经出现且训练历史里从未出现的组合，再按最近请求量和历史平滑概率排序。返回分站点的已安排次数、剩余名额及候补编号。
 
@@ -68,11 +79,11 @@ curl --fail http://127.0.0.1:18290/api/auth/login \
 
 ## 源码
 
-- `backend/src/domain/` 定义观测、算法、复核门槛和样本。
+- `backend/src/domain/` 定义观测、算法、复核门槛、更名归正和样本。`ledger.py` 负责生效周归正、正名链和“重算是否已带上最新更名”的判定，`handoff.py` 负责排序、在办单去重与并单搁置。
 - `backend/src/routes/`、`schemas/`、`services/`、`models/` 分别处理 HTTP、数据结构、业务和查询。
 - `backend/src/worker.py` 执行后台任务。PostgreSQL 保存队列和领取租约，Redis 加速唤醒并执行请求配额。
-- `backend/migrations/` 保存数据库约束。角色、作业状态及审核枚举同时见 `backend/src/enums.py`。
+- `backend/migrations/` 保存数据库约束；`002_language_renames.sql` 增加更名账本、运行快照列与联络单表。角色、作业状态及审核枚举同时见 `backend/src/enums.py`。
 
-本地开发可在宿主机运行 Python 3.11。安装 `backend/requirements.txt` 并设置 `DATABASE_URL`、`REDIS_URL`、`JWT_SECRET` 后，在 `backend/` 执行 `uvicorn src.app:app` 及 `python -m src.worker`。也可以直接通过 Compose 验证完整工作流。
+本地开发可在宿主机运行 Python 3.11。安装 `backend/requirements.txt` 并设置 `DATABASE_URL`、`REDIS_URL`、`JWT_SECRET` 后，在 `backend/` 执行 `uvicorn src.app:app` 及 `python -m src.worker`。也可以直接通过 Compose 验证完整工作流。测试用 `python -m pytest tests`（需要可创建的 PostgreSQL 与 Redis）。
 
 License: MIT
